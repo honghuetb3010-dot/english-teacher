@@ -22,7 +22,9 @@ var PS = (() => {
   var pron_score_exports = {};
   __export(pron_score_exports, {
     ACCEPT: () => ACCEPT,
+    DEL_PENALTY: () => DEL_PENALTY,
     ENGLISH: () => ENGLISH,
+    SUB_PENALTY: () => SUB_PENALTY,
     accepted: () => accepted,
     scoreCtc: () => scoreCtc
   });
@@ -132,7 +134,7 @@ var PS = (() => {
       if (s % 2 === 1) frames[(s - 1) / 2].push(t);
       s -= back[t * S + s];
     }
-    const phones = opts.method === "max" ? maxPosterior() : gopCtc(lp, T, V, vocab, blank, seq, e, S, frames);
+    const phones = opts.method === "max" ? maxPosterior() : gopCtc(lp, T, V, vocab, blank, seq, e, S, opts.delPenalty ?? DEL_PENALTY, opts.subPenalty ?? SUB_PENALTY);
     function maxPosterior() {
       return seq.map((q, n) => {
         let best = 0;
@@ -184,6 +186,8 @@ var PS = (() => {
     }
     return { accuracy, completeness, words: wordsOut, heard_ipa: out.join("") };
   }
+  var DEL_PENALTY = Math.log(0.1);
+  var SUB_PENALTY = Math.log(0.5);
   var RIVALS = "p b t d k \u0261 f v \u03B8 \xF0 s z \u0283 \u0292 h t\u0283 d\u0292 m n \u014B l \u0279 w j i\u02D0 \u026A \u025B \xE6 \u0251\u02D0 \u0252 \u0254\u02D0 \u028A u\u02D0 \u028C \u025C\u02D0 \u0259 e\u026A a\u026A \u0254\u026A a\u028A o\u028A \u0259\u028A \u026A\u0259 e\u0259 \u028A\u0259 i".split(
     " "
   );
@@ -192,7 +196,7 @@ var PS = (() => {
     if (b === NEG) return a;
     return a > b ? a + Math.log1p(Math.exp(b - a)) : b + Math.log1p(Math.exp(a - b));
   }
-  function gopCtc(lp, T, V, vocab, blank, seq, e, S, frames) {
+  function gopCtc(lp, T, V, vocab, blank, seq, e, S, delPenalty, subPenalty) {
     const N = seq.length;
     const tok = (s) => seq[(s - 1) / 2].expected;
     const A = new Float64Array(T * S).fill(NEG);
@@ -249,6 +253,7 @@ var PS = (() => {
           g = stay === NEG ? NEG : stay + lp[t * V + id];
           if (g !== NEG) sum = lse2(sum, g + outOf(t + 1, r));
         }
+        sum += subPenalty;
         all = lse2(all, sum);
         if (sum > best.lp) best = { what: r, lp: sum };
       }
@@ -263,9 +268,9 @@ var PS = (() => {
           del = lse2(del, a + b);
         }
       if (n === N - 1 && n > 0) del = lse2(del, A[(T - 1) * S + s - 2]);
+      del += delPenalty;
       all = lse2(all, del);
       if (del > best.lp) best = { what: "", lp: del };
-      void frames;
       const p = Math.exp(total - all);
       return { expected: q.expected, score: Math.round(p * 100), heard: best.what === q.expected ? null : best.what };
     });
