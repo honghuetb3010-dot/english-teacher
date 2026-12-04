@@ -52,7 +52,7 @@ var PS = (() => {
     \u028C: ["\u028C", "\u0250", "\u0259"],
     \u00E6: ["\xE6", "a"],
     a: ["a", "\xE6"],
-    i\u0259: ["i\u0259", "\u026A\u0259", "\u026A\u0279", "i\u02D0"],
+    i\u0259: ["i\u0259", "\u026A\u0259", "\u026A\u0279", "i\u02D0", "\u026A"],
     V: VOWELS,
     // nguyên âm của từ chức năng (a, an, the, to...): đọc nhẹ hay mạnh đều đúng
     a\u026A: ["a\u026A"],
@@ -184,7 +184,7 @@ var PS = (() => {
       if (bi !== prev && bi !== blank) out.push(vocab[bi] ?? "");
       prev = bi;
     }
-    return { accuracy, completeness, words: wordsOut, heard_ipa: out.join("") };
+    return { accuracy, completeness, words: wordsOut, heard_ipa: out.join(""), heard_ratio: out.length / N };
   }
   var DEL_PENALTY = Math.log(0.1);
   var SUB_PENALTY = Math.log(0.5);
