@@ -22,6 +22,7 @@ var PS = (() => {
   var pron_score_exports = {};
   __export(pron_score_exports, {
     ACCEPT: () => ACCEPT,
+    ENGLISH: () => ENGLISH,
     accepted: () => accepted,
     scoreCtc: () => scoreCtc
   });
@@ -62,6 +63,9 @@ var PS = (() => {
     n: ["n", "n\u0329"],
     \u0261: ["\u0261"]
   };
+  var ENGLISH = new Set(
+    "n s t \u0259 l a i k d m \u025B \u027E e \u026A p o \u0250 z \xF0 f j v b \u0279 \u028A i\u02D0 r w \u028C u \u0261 \xE6 a\u026A \u0283 h \u0254 \u0251\u02D0 \u014B \u025A e\u026A u\u02D0 o\u028A \u1D7B \u03B8 a\u028A \u025C \u0251 d\u0292 \u0259l \u025C\u02D0 \u0292 t\u0283 \u0254\u02D0 \u0294 i\u0259 \u0254\u026A \u0252 \u0259\u028A e\u0259 \u028A\u0259 \u026A\u0259 n\u0329 \u026B l\u0329 \u0251\u02D0\u0279 \u0254\u02D0\u0279 o\u02D0 o\u02D0\u0279 a\u02D0 \u025B\u0279 \u026A\u0279 \u028A\u0279 \u025B\u02D0 e\u02D0 o\u026A a\u026A\u025A a\u026A\u0259".split(" ")
+  );
   function accepted(expected) {
     return ACCEPT[expected] ?? [expected];
   }
@@ -74,17 +78,18 @@ var PS = (() => {
     for (const x of xs) s += Math.exp(x - m);
     return m + Math.log(s);
   }
-  function scoreCtc(logits, T, V, vocab, words, blank = 0) {
+  function scoreCtc(logits, T, V, vocab, words, blank = 0, opts = {}) {
     const index = /* @__PURE__ */ new Map();
     vocab.forEach((tok, i) => tok !== void 0 && index.set(tok, i));
-    const lp = new Float32Array(T * V);
+    const keep = vocab.map((tok, i) => i === blank || opts.englishOnly === false || ENGLISH.has(tok));
+    const lp = new Float32Array(T * V).fill(NEG);
     for (let t = 0; t < T; t++) {
       let m = -Infinity;
-      for (let v = 0; v < V; v++) m = Math.max(m, Number(logits[t * V + v]));
+      for (let v = 0; v < V; v++) if (keep[v]) m = Math.max(m, Number(logits[t * V + v]));
       let s2 = 0;
-      for (let v = 0; v < V; v++) s2 += Math.exp(Number(logits[t * V + v]) - m);
+      for (let v = 0; v < V; v++) if (keep[v]) s2 += Math.exp(Number(logits[t * V + v]) - m);
       const z = m + Math.log(s2);
-      for (let v = 0; v < V; v++) lp[t * V + v] = Number(logits[t * V + v]) - z;
+      for (let v = 0; v < V; v++) if (keep[v]) lp[t * V + v] = Number(logits[t * V + v]) - z;
     }
     const seq = [];
     words.forEach(([, phs], wi) => {
