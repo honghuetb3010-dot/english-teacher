@@ -132,32 +132,35 @@ var PS = (() => {
       if (s % 2 === 1) frames[(s - 1) / 2].push(t);
       s -= back[t * S + s];
     }
-    const phones = seq.map((q, n) => {
-      let best = 0;
-      let heard = null;
-      let heardP = -1;
-      for (const t of frames[n]) {
-        const nonBlank = [];
-        for (let v = 0; v < V; v++) if (v !== blank) nonBlank.push(lp[t * V + v]);
-        const zNB = logSumExp(nonBlank);
-        const p = Math.exp(em[t * N + n] - zNB);
-        if (p > best) best = p;
-        let bi = -1;
-        let bv = -Infinity;
-        for (let v = 0; v < V; v++)
-          if (v !== blank && lp[t * V + v] > bv) {
-            bv = lp[t * V + v];
-            bi = v;
+    const phones = opts.method === "max" ? maxPosterior() : gopCtc(lp, T, V, vocab, blank, seq, e, S, frames);
+    function maxPosterior() {
+      return seq.map((q, n) => {
+        let best = 0;
+        let heard = null;
+        let heardP = -1;
+        for (const t of frames[n]) {
+          const nonBlank = [];
+          for (let v = 0; v < V; v++) if (v !== blank) nonBlank.push(lp[t * V + v]);
+          const zNB = logSumExp(nonBlank);
+          const p = Math.exp(em[t * N + n] - zNB);
+          if (p > best) best = p;
+          let bi = -1;
+          let bv = -Infinity;
+          for (let v = 0; v < V; v++)
+            if (v !== blank && lp[t * V + v] > bv) {
+              bv = lp[t * V + v];
+              bi = v;
+            }
+          const pb = Math.exp(bv - zNB);
+          if (pb > heardP) {
+            heardP = pb;
+            heard = vocab[bi] ?? null;
           }
-        const pb = Math.exp(bv - zNB);
-        if (pb > heardP) {
-          heardP = pb;
-          heard = vocab[bi] ?? null;
         }
-      }
-      const ok = heard !== null && q.ids.some((id) => vocab[id] === heard);
-      return { expected: q.expected, score: Math.round(best * 100), heard: ok ? null : heard };
-    });
+        const ok = heard !== null && q.ids.some((id) => vocab[id] === heard);
+        return { expected: q.expected, score: Math.round(best * 100), heard: ok ? null : heard };
+      });
+    }
     const wordsOut = words.map((w, wi) => {
       const ps = phones.filter((_, n) => seq[n].word === wi);
       const sc = ps.length ? ps.reduce((a, p) => a + p.score, 0) / ps.length : 0;
@@ -180,6 +183,92 @@ var PS = (() => {
       prev = bi;
     }
     return { accuracy, completeness, words: wordsOut, heard_ipa: out.join("") };
+  }
+  var RIVALS = "p b t d k \u0261 f v \u03B8 \xF0 s z \u0283 \u0292 h t\u0283 d\u0292 m n \u014B l \u0279 w j i\u02D0 \u026A \u025B \xE6 \u0251\u02D0 \u0252 \u0254\u02D0 \u028A u\u02D0 \u028C \u025C\u02D0 \u0259 e\u026A a\u026A \u0254\u026A a\u028A o\u028A \u0259\u028A \u026A\u0259 e\u0259 \u028A\u0259 i".split(
+    " "
+  );
+  function lse2(a, b) {
+    if (a === NEG) return b;
+    if (b === NEG) return a;
+    return a > b ? a + Math.log1p(Math.exp(b - a)) : b + Math.log1p(Math.exp(a - b));
+  }
+  function gopCtc(lp, T, V, vocab, blank, seq, e, S, frames) {
+    const N = seq.length;
+    const tok = (s) => seq[(s - 1) / 2].expected;
+    const A = new Float64Array(T * S).fill(NEG);
+    const B = new Float64Array(T * S).fill(NEG);
+    A[0] = e(0, 0);
+    A[1] = e(0, 1);
+    for (let t = 1; t < T; t++)
+      for (let s = 0; s < S; s++) {
+        let v = A[(t - 1) * S + s];
+        if (s >= 1) v = lse2(v, A[(t - 1) * S + s - 1]);
+        if (s >= 3 && s % 2 === 1 && tok(s) !== tok(s - 2)) v = lse2(v, A[(t - 1) * S + s - 2]);
+        A[t * S + s] = v === NEG ? NEG : v + e(t, s);
+      }
+    B[(T - 1) * S + S - 1] = e(T - 1, S - 1);
+    B[(T - 1) * S + S - 2] = e(T - 1, S - 2);
+    for (let t = T - 2; t >= 0; t--)
+      for (let s = 0; s < S; s++) {
+        let v = B[(t + 1) * S + s];
+        if (s + 1 < S) v = lse2(v, B[(t + 1) * S + s + 1]);
+        if (s % 2 === 1 && s + 2 < S && tok(s) !== tok(s + 2)) v = lse2(v, B[(t + 1) * S + s + 2]);
+        B[t * S + s] = v === NEG ? NEG : v + e(t, s);
+      }
+    const total = lse2(A[(T - 1) * S + S - 1], A[(T - 1) * S + S - 2]);
+    const index = /* @__PURE__ */ new Map();
+    vocab.forEach((x, i) => index.set(x, i));
+    const rivals = RIVALS.map((r) => ({ r, id: index.get(r) })).filter(
+      (x) => x.id !== void 0 && lp[x.id] !== NEG
+    );
+    return seq.map((q, n) => {
+      const s = 2 * n + 1;
+      const prevTok = n > 0 ? seq[n - 1].expected : null;
+      const nextTok = n + 1 < N ? seq[n + 1].expected : null;
+      const into = (t, cand) => {
+        if (t < 0) return NEG;
+        let v = A[t * S + s - 1];
+        if (n > 0 && cand !== prevTok) v = lse2(v, A[t * S + s - 2]);
+        return v;
+      };
+      const outOf = (t, cand) => {
+        if (t >= T) return n === N - 1 ? 0 : NEG;
+        let v = B[t * S + s + 1];
+        if (n + 1 < N && cand !== nextTok) v = lse2(v, B[t * S + s + 2]);
+        return v;
+      };
+      let best = { what: q.expected, lp: total };
+      let all = total;
+      for (const { r, id } of rivals) {
+        if (q.ids.includes(id)) continue;
+        let g = NEG;
+        let sum = NEG;
+        for (let t = 0; t < T; t++) {
+          const enter = t === 0 ? n === 0 ? 0 : NEG : into(t - 1, r);
+          const stay = lse2(g, enter);
+          g = stay === NEG ? NEG : stay + lp[t * V + id];
+          if (g !== NEG) sum = lse2(sum, g + outOf(t + 1, r));
+        }
+        all = lse2(all, sum);
+        if (sum > best.lp) best = { what: r, lp: sum };
+      }
+      let del = NEG;
+      if (n === 0) del = lse2(B[s + 1] ?? NEG, n + 1 < N ? B[s + 2] : NEG);
+      else
+        for (let t = 0; t < T - 1; t++) {
+          const a = A[t * S + s - 2];
+          if (a === NEG) continue;
+          let b = B[(t + 1) * S + s + 1];
+          if (n + 1 < N && nextTok !== prevTok) b = lse2(b, B[(t + 1) * S + s + 2]);
+          del = lse2(del, a + b);
+        }
+      if (n === N - 1 && n > 0) del = lse2(del, A[(T - 1) * S + s - 2]);
+      all = lse2(all, del);
+      if (del > best.lp) best = { what: "", lp: del };
+      void frames;
+      const p = Math.exp(total - all);
+      return { expected: q.expected, score: Math.round(p * 100), heard: best.what === q.expected ? null : best.what };
+    });
   }
   return __toCommonJS(pron_score_exports);
 })();
